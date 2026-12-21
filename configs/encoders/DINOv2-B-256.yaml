@@ -1,0 +1,11 @@
+# Encoder-only configuration for estimating latent normalization statistics.
+encoder:
+  target: encoders.LatentEncoder
+  params:
+    encoder_cls: 'Dinov2withNorm'
+    encoder_config_path: 'facebook/dinov2-with-registers-base'
+    encoder_input_size: 224
+    encoder_params: {'dinov2_path': 'facebook/dinov2-with-registers-base', 'normalize': True}
+    noise_tau: 0.
+    reshape_to_2d: True
+    normalization_stat_path: 'models/stats/dinov2/wReg_base/imagenet1k/stat.pt'

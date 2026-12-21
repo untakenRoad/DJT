@@ -1,0 +1,146 @@
+encoder:
+  target: encoders.LatentEncoder
+  params:
+    encoder_cls: 'Dinov2withNorm'
+    encoder_config_path: 'facebook/dinov2-with-registers-base'
+    encoder_input_size: 224
+    encoder_params:
+      dinov2_path: 'facebook/dinov2-with-registers-base'
+      normalize: true
+    noise_tau: 0.8            # Reconstruction latent noising (recon rows only, via noise_mask)
+    reshape_to_2d: true
+    normalization_stat_path: 'models/stats/dinov2/wReg_base/imagenet1k/stat.pt'
+
+model:
+  target: models.DJT
+  params:
+    input_size: 16
+    patch_size: 1
+    in_channels: 768
+    hidden_size: [384, 2048]
+    depth: [12, 2]
+    num_heads: [6, 16]
+    mlp_ratio: 4.0
+    class_dropout_prob: 0.1
+    num_classes: 1000
+    use_qknorm: false
+    use_swiglu: true
+    use_rope: true
+    use_rmsnorm: true
+    wo_shift: false
+    use_pos_embed: true
+    # ---- Reconstruction head ----
+    recon_head_depth: 2
+    recon_head_hidden_size: 768
+    recon_head_num_heads: 12
+    recon_head_intermediate_size: 3072
+    recon_decoder_patch_size: 16
+
+transport:
+  params:
+    path_type: 'Linear'
+    prediction: 'velocity'
+    loss_weight: null
+    time_dist_type: 'logit-normal_0_1'
+
+sampler:
+  mode: ODE
+  params:
+    sampling_method: 'euler'
+    num_steps: 50
+    atol: 1.0e-6
+    rtol: 1.0e-3
+    reverse: false
+
+guidance:
+  method: 'cfg'
+  scale: 1.0
+  t_min: 0.0
+  t_max: 1.0
+
+misc:
+  latent_size: [768, 16, 16]
+  num_classes: 1000
+  time_dist_shift_dim: 196608
+  time_dist_shift_base: 4096
+
+training:
+  epochs: 100 # 800
+  global_batch_size: 1024
+  grad_accum_steps: 1 # change according to your GPU memory
+  ema_decay: 0.9995
+  num_workers: 16
+  log_interval: 100
+  checkpoint_interval: 10
+  sample_every: 25000
+  clip_grad: 1.0
+  global_seed: 42
+  # ---- task routing / loss weights ----
+  recon_prob: 0.1          # per-example P(reconstruction); (1-p) go to generation
+  gen_weight: 1.0
+  recon_weight: 1.0
+  # ---- reconstruction perceptual loss (recon = L1 + perceptual_weight*perceptual; GAN configured below) ----
+  perceptual_weight: 1.0   # outer multiplier on the combined perceptual loss; set 0 to disable (pure L1)
+  lpips_start: 0           # epoch at which the perceptual loss turns on
+  # combined perceptual = (lpips_weight*LPIPS + convnext_weight*ConvNeXt-S) / (lpips_weight + convnext_weight)
+  lpips_weight: 1.0        # LPIPS branch weight in the perceptual average
+  convnext_weight: 0.1     # ConvNeXt-S branch weight (matches VQRAE stage-1; 0 -> pure LPIPS)
+  optimizer:
+    lr: 2.0e-4
+    betas: [0.9, 0.95]
+    weight_decay: 0.0
+  scheduler:
+    type: linear
+    warmup_epochs: 40
+    decay_end_epoch: 800
+    base_lr: 2.0e-4
+    final_lr: 2.0e-5
+    warmup_from_zero: false
+
+# ---- adversarial (GAN) loss on the recon head; opt-in, read only by src/train.py.
+# Remove this block (or set loss.disc_weight <= 0) to train without GAN.
+gan:
+  disc:
+    arch:
+      dino_ckpt_path: 'models/discs/dino_vit_small_patch8_224.pth'  # CWD-relative
+      ks: 9
+      norm_type: 'bn'
+      using_spec_norm: true
+      recipe: 'S_8'
+    optimizer:
+      lr: 2.0e-4
+      betas: [0.9, 0.95]
+      weight_decay: 0.0
+    scheduler:                 # clock = disc-updates from disc_upd_start; 760 = 800 - disc_upd_start, so disc reaches final_lr at ep800 like the generator
+      type: linear
+      warmup_epochs: 1
+      decay_end_epoch: 760
+      base_lr: 2.0e-4
+      final_lr: 2.0e-5
+      warmup_from_zero: true
+    augment:
+      prob: 1.0
+      cutout: 0.0
+  loss:
+    disc_loss: hinge
+    gen_loss: vanilla
+    disc_weight: 0.75          # <= 0 (or removing this block) disables GAN entirely
+    max_d_weight: 10000.0
+    disc_start: 50             # epoch GAN loss reaches the generator (10-ep D warmup after recon plateau)
+    disc_upd_start: 40         # epoch the discriminator starts training
+    disc_updates: 1
+    disc_fresh_recon: false    # true = regenerate fake via a fresh backbone pass (~2x recon cost)
+
+# Online evaluation during training (used by src/train.py). Remove this whole
+# section to disable eval entirely. Generation gFID needs a reference stats .npz (mu/sigma);
+# reconstruction PSNR/SSIM/LPIPS/rFID score aligned (input, recon) pairs (no reference needed).
+eval:
+  eval_interval: 25000        # optimizer steps between evals
+  eval_model: false           # eval EMA weights only (set true to also eval the raw model)
+  data_path: 'data/imagenet/val/'                                     # ImageFolder val split
+  reference_npz_path: 'fid_stats/jit_in256_stats.npz' # gFID reference (mu/sigma)
+  num_samples: 50000          # generation samples for gFID (full-set path; used when samples_per_class is null)
+  samples_per_class: null     # if > 0, run gFID on a CLASS-BALANCED subset (first N images of each
+                              # class) — cheap + representative; overrides num_samples with len(subset)
+  recon_num_samples: 50000     # val images for reconstruction metrics
+  metrics: [psnr, ssim, rfid]
