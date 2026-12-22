@@ -2,7 +2,7 @@
 
 **DJT (Denoise-decode Joint Transformer)** · PyTorch implementation
 
-Paper | [Project Page](https://djt-gen.github.io/)
+Paper | [Project Page](https://djt-gen.github.io/) | [Hugging Face](https://huggingface.co/untakenRoad/DJT/tree/main)
 
 DJT jointly learns latent denoising and image reconstruction with a shared Transformer backbone and two lightweight task-specific heads. During training, a Bernoulli router assigns each example to either denoising or reconstruction. During generation, DJT iteratively denoises a latent and then switches to reconstruction mode to decode the final latent into an image.
 
@@ -32,6 +32,26 @@ python -m pip install -r requirements.txt
 Training and sampling require CUDA-capable GPUs. Run all commands below from the repository root.
 
 ## Data and pretrained assets
+
+### DJT checkpoints
+
+Pretrained DJT checkpoints for 256 × 256 ImageNet are available on [Hugging Face](https://huggingface.co/untakenRoad/DJT/tree/main).
+
+| Model | Epoch | Checkpoint | Usage |
+| --- | ---: | --- | --- |
+| DJT-S | 100 | [ep-0000100.pt](https://huggingface.co/untakenRoad/DJT/blob/main/DJT-S/ep-0000100.pt) | Generation and reconstruction |
+| DJT-XL | 800 | [ep-0000800.pt](https://huggingface.co/untakenRoad/DJT/blob/main/DJT-XL/ep-0000800.pt) | Generation and reconstruction |
+| DJT-S | 14 | [ep-0000014.pt](https://huggingface.co/untakenRoad/DJT/blob/main/DJT-S/ep-0000014.pt) | Autoguidance for DJT-XL |
+
+Download the checkpoints into the local `checkpoints/` directory using the Hugging Face CLI. You can download individual files by specifying only the desired checkpoint path.
+
+```bash
+hf download untakenRoad/DJT \
+  DJT-S/ep-0000100.pt \
+  DJT-XL/ep-0000800.pt \
+  DJT-S/ep-0000014.pt \
+  --local-dir checkpoints
+```
 
 ### ImageNet
 
@@ -113,14 +133,14 @@ Checkpoints are saved to `results/$EXPERIMENT_NAME/checkpoints/`. Training resum
 
 ## Sampling
 
-DJT checkpoint files are required for inference. Provide a trained DJT checkpoint via `--ckpt`. The examples below assume you have placed the appropriate checkpoint in the `checkpoints/` directory. EMA weights are loaded when available in the checkpoint.
+DJT checkpoint files are required for inference. Provide a trained DJT checkpoint via `--ckpt`. The examples below use the paths from the [checkpoint download instructions](#djt-checkpoints). EMA weights are loaded when available in the checkpoint.
 
 ### Class-conditional generation
 
 ```bash
 python src/sample.py \
   --config configs/DJT-XL-256.yaml \
-  --ckpt checkpoints/DJT-XL.pt \
+  --ckpt checkpoints/DJT-XL/ep-0000800.pt \
   --mode generation \
   --class-labels 207,360,88,979 \
   --seed 42 \
@@ -129,14 +149,14 @@ python src/sample.py \
 
 Set `guidance.scale` to 1.0 for unguided generation.
 
-For DJT-XL with autoguidance, use [DJT-XL-256-AG.yaml](configs/DJT-XL-256-AG.yaml), which defaults to `guidance.scale: 1.44`. Set `guidance.guidance_model.ckpt` to the DJT-S guidance checkpoint from epoch 14. The main checkpoint is still provided via `--ckpt`. For the guided DJT-S experiment, use the S model configuration and copy the `guidance` section from the XL autoguidance configuration. Set the guidance checkpoint to the DJT-S checkpoint from epoch 20 and the scale to 1.81.
+For DJT-XL with autoguidance, use [DJT-XL-256-AG.yaml](configs/DJT-XL-256-AG.yaml), which defaults to `guidance.scale: 1.44`. Set `guidance.guidance_model.ckpt` to `checkpoints/DJT-S/ep-0000014.pt` and provide the main checkpoint `checkpoints/DJT-XL/ep-0000800.pt` via `--ckpt`. For the guided DJT-S experiment, use the S model configuration and copy the `guidance` section from the XL autoguidance configuration. This experiment requires an additional DJT-S checkpoint from epoch 20. Set the guidance checkpoint to that file and the scale to 1.81.
 
 ### Image reconstruction
 
 ```bash
 python src/sample.py \
   --config configs/DJT-S-256.yaml \
-  --ckpt checkpoints/DJT-S.pt \
+  --ckpt checkpoints/DJT-S/ep-0000100.pt \
   --mode reconstruction \
   --data-path data/imagenet/val \
   --num 8 \
@@ -154,7 +174,7 @@ export SAVE_FOLDER=DJT-XL-unguided
 
 torchrun --standalone --nproc_per_node=8 src/sample_ddp.py \
   --config configs/DJT-XL-256.yaml \
-  --ckpt checkpoints/DJT-XL.pt \
+  --ckpt checkpoints/DJT-XL/ep-0000800.pt \
   --sample-dir samples \
   --num-fid-samples 50000 \
   --label-sampling equal \
