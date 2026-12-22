@@ -43,6 +43,7 @@ from utils.optim_utils import build_optimizer, build_scheduler
 from utils.resume_utils import *
 from utils.wandb_utils import *
 from utils.dist_utils import *
+from utils.gan_utils import DiscriminatorBatchBuffer
 
 def calculate_adaptive_weight(recon_loss, gan_loss, layer, max_d_weight: float = 1e4):
     """VQGAN adaptive GAN weight: balance recon vs GAN gradients at the decoder's last layer."""
@@ -383,6 +384,7 @@ def main():
         logger.info(f"Starting from epoch {start_epoch} to {num_epochs}.")
 
     running = defaultdict(float)
+    disc_buffer = DiscriminatorBatchBuffer()
     dist.barrier()
     for epoch in range(start_epoch, num_epochs):
         ddp_model.train()
@@ -420,23 +422,15 @@ def main():
             # Gradient accumulation
             if step % grad_accum_steps == 0:
                 optimizer.zero_grad(set_to_none=True)
+                disc_buffer.clear()
             is_boundary = ((step + 1) % grad_accum_steps == 0)
             # Synchronize DDP gradients once per optimizer step.
             sync_ctx = contextlib.nullcontext() if is_boundary else ddp_model.no_sync()
 
             # Each rank can compute the generator GAN loss independently.
-            # DDP discriminator updates require reconstruction samples on every rank.
-            run_gan = run_disc = False
-            if gan_enabled:
-                local_has_recon = recon_idx.numel() > 0
-                run_gan = (global_step >= gan_start_step) and local_has_recon
-                if is_boundary and (global_step >= disc_update_step):
-                    if world_size > 1:
-                        g = torch.tensor(1.0 if local_has_recon else 0.0, device=device)
-                        dist.all_reduce(g, op=dist.ReduceOp.MIN)
-                        run_disc = g.item() > 0.5
-                    else:
-                        run_disc = local_has_recon
+            # Discriminator updates use reconstruction samples from the entire window.
+            run_gan = gan_enabled and global_step >= gan_start_step and recon_idx.numel() > 0
+            collect_disc = gan_enabled and global_step >= disc_update_step
 
             # Disable discriminator running-stat and spectral-norm updates during the G step.
             if discriminator is not None:
@@ -493,6 +487,12 @@ def main():
                 else:
                     loss_for_backward.backward()
 
+            if collect_disc and recon is not None:
+                if disc_fresh_recon:
+                    disc_buffer.append(imgs_r, z[recon_idx], labels[recon_idx])
+                else:
+                    disc_buffer.append(imgs_r, recon)
+
             if rank == 0:
                 running["total"] += float(total_loss.detach())
                 running["flow"] += float(flow_loss.detach())
@@ -522,8 +522,11 @@ def main():
                 scheduler.step()
             update_ema(ema_model, ddp_model.module, ema_decay)
 
-            # Discriminator step
+            # Discriminator step: one full reconstruction batch per accumulation window.
+            # DDP requires reconstruction samples on every rank.
+            run_disc = collect_disc and disc_buffer.ready(device)
             if run_disc:
+                real_src, disc_inputs, disc_labels = disc_buffer.pop()
                 ddp_disc.train()
                 for _ in range(disc_updates):
                     disc_optimizer.zero_grad(set_to_none=True)  # clear G-backward gradients
@@ -532,20 +535,20 @@ def main():
                             if disc_fresh_recon:
                                 was_training = model.training
                                 model.eval()
-                                z_r = z[recon_idx]
+                                z_r = disc_inputs
                                 s_r = model.backbone(
                                     z_r, torch.zeros(z_r.size(0), device=device),
-                                    labels[recon_idx],
+                                    disc_labels,
                                     mode_id=torch.ones(z_r.size(0), dtype=torch.long, device=device))
                                 fake_src = model.recon_head(s_r) * enc_std + enc_mean   # [0,1]
                                 if was_training:
                                     model.train()
                             else:
-                                fake_src = recon.detach()                              # [0,1]
+                                fake_src = disc_inputs                                 # [0,1]
                             # Match real-image 8-bit quantization in fp32.
                             fake = (fake_src * 2.0 - 1.0).float().clamp(-1.0, 1.0)
                             fake = torch.round((fake + 1.0) * 127.5) / 127.5 - 1.0
-                            real = imgs_r * 2.0 - 1.0                                   # [0,1] -> [-1,1]
+                            real = real_src * 2.0 - 1.0                                   # [0,1] -> [-1,1]
                         fake_input = disc_aug.aug(fake)
                         real_input = disc_aug.aug(real)
                         logits_fake, logits_real = ddp_disc(fake_input, real_input)
@@ -567,6 +570,8 @@ def main():
                         running["disc_acc"] += float(accuracy.detach())
                         running["disc_count"] += 1.0
                 ddp_disc.eval()
+                del real_src, disc_inputs, disc_labels
+            disc_buffer.clear()
 
             # Update GradScaler once, after both optimizer steps.
             if scaler:
