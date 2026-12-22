@@ -2,9 +2,9 @@
 
 **DJT (Denoise-decode Joint Transformer)** · PyTorch implementation
 
-DJT jointly learns latent denoising and image reconstruction with a shared Transformer backbone and two lightweight task-specific heads. During training, a Bernoulli router assigns each example to either denoising or reconstruction. During generation, DJT iteratively denoises a latent and then switches to reconstruction mode to decode the final latent into an image.
+Paper | [Project Page](https://djt-gen.github.io/)
 
-Joint training improves the alignment of the two tasks and makes the decoder more robust to the distribution gap between encoded and generated latents. On ImageNet at 256 × 256 resolution, DJT-XL achieves a guided gFID of **0.97** with approximately **31% fewer parameters** than the corresponding RAE pipeline.
+DJT jointly learns latent denoising and image reconstruction with a shared Transformer backbone and two lightweight task-specific heads. During training, a Bernoulli router assigns each example to either denoising or reconstruction. During generation, DJT iteratively denoises a latent and then switches to reconstruction mode to decode the final latent into an image.
 
 ## ImageNet results
 
