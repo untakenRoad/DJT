@@ -212,6 +212,22 @@ The generated NPZ is also compatible with the [ADM evaluation suite](https://git
 
 The `encoder` and `model` sections of each DJT configuration define the frozen encoder and the joint Transformer. Existing DJT model weights can be loaded using the corresponding updated model configuration.
 
+## Citation
+
+If you use DJT in your research, please cite:
+
+```bibtex
+@misc{wang2026unifyinglatentdenoiserdecoder,
+  title={Unifying Latent Denoiser with Decoder Makes Robust Image Generation},
+  author={Lu Wang and Tianren Ma and Mu Zhang and Qixiang Ye},
+  year={2026},
+  eprint={2612.36551},
+  archivePrefix={arXiv},
+  primaryClass={cs.CV},
+  url={https://arxiv.org/abs/2612.36551},
+}
+```
+
 ## Acknowledgements
 
 DJT is built upon [RAE](https://github.com/bytetriper/RAE), [SiT](https://github.com/willisma/sit), [DDT](https://github.com/MCG-NJU/DDT), [LightningDiT](https://github.com/hustvl/LightningDiT/), and [MAE](https://github.com/facebookresearch/mae). Our ConvNeXt-based perceptual loss is inspired by the logits-based perceptual loss in [MaskBit](https://github.com/markweberdev/maskbit). We thank their authors for making their implementations available.
